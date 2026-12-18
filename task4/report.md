@@ -1,32 +1,68 @@
-# Task 4 Report: Good-Only Anomaly Detection vs. Supervised Classifier
+Task 4 Report: Finding Defects Using Only Good Photos
 
-## Goal
-In real factories, defects are rare, so you often only have **good** parts to train on. Task 4 builds an anomaly detector that learns only what normal metal nuts look like, flags anything unusual, and compares directly against Task 2 on the exact same test set.
+Goal
+In real factories, defects are rare. When a new production line starts, you may have plenty of photos of good parts and zero photos of broken ones. In Task 4, we build an anomaly detector that learns only what good metal nuts look like, flags anything unusual, and compares fairly against Task 2 on the exact same test set.
 
-## Pictorial Workflow
+Workflow Diagram
 
 ![Task 4 Workflow](workflow.png)
 
-## How It Works (`anomaly_detection.py`)
-1. **Same splits as Task 2 (`splits.csv`):** Trains on the 145 good training photos only (zero defective photos used), calibrates on the 48 good validation photos, and evaluates on the exact same 67-image test set (49 good, 18 defective).
-2. **Frozen pretrained backbone:** Passes images through ImageNet-pretrained `EfficientNetB0` with zero fine-tuning, producing a 7 by 7 grid (49 spatial patches) per image.
-3. **Normal patch lookup bank (PatchCore-style kNN):** Saves all 7,105 normal patch vectors (`145 x 49`) into a nearest-neighbor index.
-4. **Scoring and heatmaps:** Each test patch is compared to its closest normal patch. The largest patch mismatch becomes the image anomaly score (catching even small local scratches or dents), and the 7 by 7 mismatch map creates a visual heatmap.
-5. **Good-only threshold (`0.6306`):** Set to the 95th percentile of the 48 good validation scores, using zero defective labels.
+Basic Ideas for Complete Beginners
 
-## Comparison Table (Same Test Set: 49 Good, 18 Defective)
+1. What is anomaly detection?
+   Instead of studying examples of broken parts, the computer only studies normal parts. Anything that looks noticeably different from all normal examples is flagged as an anomaly (likely a defect).
 
-| Approach | Training Data Used | Precision | Recall | AUROC | Scorecard (TN / FP / FN / TP) |
-|---|---|---:|---:|---:|---|
-| **Task 2: Fine-tuned EfficientNetB0** | 145 good and 56 defective | 1.000 (100%) | 1.000 (100%) | 1.000 | 49 / 0 / 0 / 18 |
-| **Task 4: Frozen EfficientNetB0 + Patch kNN** | 145 good only (0 defects) | 0.818 (81.8%) | 1.000 (100%) | 0.989 | 45 / 4 / 0 / 18 |
+2. What is a patch lookup bank (k-Nearest Neighbors)?
+   Instead of summarizing an entire photo into one number (which can hide a tiny scratch), we divide every photo into a 7 by 7 grid of 49 small patches. We save all normal patches from good training photos into a big reference library. When a new photo arrives, each of its 49 patches is compared to its closest match in the normal library. If even one patch looks very different from normal, the nut is flagged as defective.
 
-## Anomaly Heatmaps (3 Different Defect Types)
-Red areas show where the patch embeddings differ most from normal parts, pinpointing the bent wing, paint mark, and upside-down surface.
+3. What does AUROC mean?
+   AUROC measures how cleanly the model separates good parts from defective parts across all possible cutoffs. A score of 0.500 means random guessing, and 1.000 means perfect separation.
+
+How Our System Works Step by Step (anomaly_detection.py)
+
+1. Load the exact same splits as Task 2 (splits.csv), but take only the 145 good training photos (zero defective photos).
+2. Pass them through a frozen pretrained EfficientNetB0 (no fine-tuning at all) to get 49 patch patterns per photo, storing 7,105 normal patches in total.
+3. Score the 48 good validation photos and set the alarm cutoff at the 95th percentile (0.6306), meaning we still use zero defective labels even to set the cutoff.
+4. Score the exact same 67-image test set from Task 2 (49 good, 18 defective) using the largest patch mismatch per photo, and draw heatmaps showing which regions look abnormal.
+
+Why We Chose This Method Instead of Alternatives
+
+1. Dividing each photo into 49 spatial patches instead of 1 global image vector:
+   Averaging the whole image into one vector dilutes small local flaws like a thin scratch or edge dent. Checking 49 patches individually catches tiny local defects and produces visual heatmaps.
+
+2. Setting the cutoff using only good validation photos (95th percentile) instead of tuning on defective photos:
+   Keeps Task 4 realistic for Day 1 deployment in a factory where no defective photos exist yet.
+
+3. Comparing Task 4 (Good-Only) against Task 2 (Supervised):
+   Task 2 needs labeled defects to train, while Task 4 needs only normal photos and can catch brand-new, unseen defect types.
+
+Comparison Results (Same 67 Test Photos: 49 Good, 18 Defective)
+
+Task 2 (Fine-tuned EfficientNetB0, trained on 145 good + 56 defective):
+Precision: 100 percent (1.000)
+Recall: 100 percent (1.000)
+AUROC: 1.000
+Scorecard: TN 49, FP 0, FN 0, TP 18
+
+Task 4 (Frozen EfficientNetB0 + Patch kNN, trained on 145 good only):
+Precision: 81.8 percent (0.818)
+Recall: 100 percent (1.000)
+AUROC: 0.989
+Scorecard: TN 45, FP 4, FN 0, TP 18
+
+Anomaly Heatmaps on Defective Nuts
+
+The bright red spots highlight the patches that differed most from normal training photos, pinpointing the bent wing, the dark paint mark, and the upside-down surface.
 
 ![Anomaly Heatmaps on Defective Nuts](anomaly_heatmaps.png)
 
-## Trade-offs and Deployment Choice
-- **Precision vs. label cost:** Task 2 achieves 100 percent precision (0 false alarms) because it learns exact boundaries from labeled defects, while Task 4 produces 4 false alarms (`FP = 4`) because it never sees defective examples.
-- **Catching surprise defects:** Task 2 only recognizes the four defect types seen in training (`bent`, `color`, `flip`, `scratch`). Task 4 achieved **100 percent recall** (`18/18` defects caught) and `0.989` AUROC using only good images, and can flag completely new defect types while showing operators where the flaw is.
-- **Which one to deploy:** Deploy **Task 4** on Day 1 of a new production line when defect photos are scarce. Once enough labeled defect examples are collected, switch to **Task 2** (with threshold `0.49`) for maximum precision, or run both together so Task 4 catches unexpected defect types.
+Trade-offs and Which One to Deploy
+
+1. Precision vs. data required:
+   Task 2 achieved 100 percent precision (0 false alarms) because it learned exact differences from labeled defect examples. Task 4 produced 4 false alarms on good test parts because it never saw any defective examples.
+
+2. Catching all defects and surprise flaws:
+   Task 4 still caught 100 percent of all test defects (18 out of 18, 0 missed) without ever seeing a defective training photo, and unlike Task 2, it can detect completely unexpected new defect types while showing operators where the flaw is.
+
+3. Deployment plan:
+   Deploy Task 4 on Day 1 of a new production line when only good photos exist. Once enough labeled defect photos are collected over time, switch to Task 2 (with cutoff 0.49) for zero false alarms, or run both together so Task 4 acts as a safety net for surprise defects.
