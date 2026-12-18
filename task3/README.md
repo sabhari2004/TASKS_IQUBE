@@ -1,49 +1,70 @@
-Task 3 Report: Live Prediction Web Service and Demo App
+Task 3 Report: Live Prediction API and Demo App
+==============================================
 
-Goal
-In Task 2, our AI model only worked inside a training script. In Task 3, we wrap that saved model into a live web service (FastAPI) with a simple browser webpage on top (Streamlit) so anyone can upload a metal nut photo and instantly see whether it is good or defective.
+1. Executive Summary
+--------------------
+Task 3 packages the trained Task 2 model (efficientnet_b0_metal_nut.h5) into a production-style FastAPI web service with an interactive Streamlit demo webpage. The service loads the model once at startup, validates uploaded files safely, and returns JSON predictions with verdict, confidence, and inference latency in milliseconds.
 
-Workflow Diagram
+2. Visual Workflow
+------------------
 
 ![Task 3 Workflow](workflow.png)
 
-Basic Ideas for Complete Beginners
+Summary Flow (Plain View):
+  Step 1: Start FastAPI backend (loads EfficientNetB0 model and 0.49 threshold once)
+     |
+     v
+  Step 2: Launch Streamlit demo page in web browser
+     |
+     v
+  Step 3: Operator uploads a metal nut photo and clicks Inspect Part
+     |
+     v
+  Step 4: API validates file extension, MIME type, and Pillow decoding (415/400 on bad files)
+     |
+     v
+  Step 5: Resize image to 224 by 224 and run inference against cutoff 0.49
+     |
+     v
+  Step 6: Return JSON {prediction, confidence, inference_time_ms} and show colored banner
 
+3. Beginner Concepts Explained Simply
+-------------------------------------
 1. What is an API?
-   An API is a messenger service that lets two programs talk to each other. Our FastAPI server waits in the background. When another program (or our Streamlit webpage) sends it a photo, it checks the photo with our Task 2 model and replies with a short JSON message containing the verdict, confidence, and speed in milliseconds.
+   An API lets different programs talk to each other over HTTP. Our FastAPI server stays running in the background and listens for uploaded photos at POST /predict, then replies with structured JSON.
 
 2. Why load the model once at startup?
-   Loading a deep learning model from disk takes a few seconds. Loading it once when the server turns on keeps every photo prediction fast.
+   Loading a neural network from disk takes seconds. Using FastAPI's lifespan startup hook loads it once into memory so every request stays fast.
 
-3. Why validate uploaded files?
-   If someone accidentally uploads a text document or a broken file instead of a photo, the server should politely reject it with a clear HTTP error (415 or 400) instead of crashing.
+3. Why validate inputs strictly?
+   If someone uploads a text file or corrupted image, the server returns a clear HTTP 415 or 400 error message rather than crashing.
 
-Files in Task 3
+4. Project Files
+----------------
+1. api.py: FastAPI app exposing GET /health and POST /predict.
+2. app.py: Streamlit frontend that calls POST /predict and renders the verdict and confidence.
+3. requirements.txt: Pinned dependencies for reproducible setup in under 10 minutes.
 
-1. api.py: FastAPI backend with GET /health (reports server status) and POST /predict (checks the uploaded file, runs the Task 2 model with cutoff 0.49, and returns JSON).
-2. app.py: Simple Streamlit webpage that lets a user upload an image, click Inspect Part, and view a green GOOD or red DEFECTIVE banner plus the raw JSON.
-3. requirements.txt: Exact list of Python packages and versions needed to run Task 3 in under 10 minutes.
+5. Why We Chose This Method Instead of Alternatives
+---------------------------------------------------
+1. FastAPI startup lifespan loading vs. loading inside /predict:
+   Loading inside /predict would waste 1 to 2 seconds per request. Startup loading serves requests immediately and keeps the API responsive.
 
-Why We Chose This Method Instead of Alternatives
+2. Decoupled FastAPI + Streamlit vs. putting the model directly inside Streamlit:
+   Separating the API from the UI lets automated factory scripts, curl commands, and web frontends all share one reliable inference service.
 
-1. FastAPI with startup loading instead of loading the model inside each request:
-   Reloading the model on every upload would add seconds of delay to every single user click.
+3. Multi-step validation (extension, MIME type, Pillow verify) vs. trusting file names:
+   Prevents renamed non-images or empty/corrupted uploads from causing unhandled server exceptions.
 
-2. Keeping the Streamlit webpage separate from the FastAPI API instead of putting the model directly inside Streamlit:
-   Separating them allows other factory software, scripts, or curl commands to call POST /predict directly while giving humans an easy browser UI.
-
-3. Checking file extension, content type, and opening with Pillow instead of trusting the file name:
-   Stops corrupted images or renamed non-image files from crashing the service.
-
-How to Run This in Under 10 Minutes
-
-1. Install required packages inside a virtual environment:
+6. Quick Setup Guide (Under 10 Minutes)
+---------------------------------------
+1. Install pinned dependencies inside a Python virtual environment:
 
     pip install -r requirements.txt
 
-   Make sure ../task2/efficientnet_b0_metal_nut.h5 exists (run python ../task2/train_eval.py if needed).
+   Ensure ../task2/efficientnet_b0_metal_nut.h5 exists (run python ../task2/train_eval.py if needed).
 
-2. Start the FastAPI server (Terminal 1, inside task3):
+2. Start the FastAPI service (Terminal 1, inside task3):
 
     uvicorn api:app --host 127.0.0.1 --port 8000
 
@@ -51,15 +72,15 @@ How to Run This in Under 10 Minutes
 
     streamlit run app.py
 
-   Open the local web link printed in your terminal (usually http://localhost:8501).
+   Open the local URL printed in the terminal (usually http://localhost:8501).
 
-Testing the API with curl
-
-1. Check if the server is healthy:
+7. API Usage Examples (curl)
+----------------------------
+Check service health:
 
     curl http://127.0.0.1:8000/health
 
-2. Send a metal nut photo for inspection:
+Predict on an image:
 
     curl -X POST "http://127.0.0.1:8000/predict" -F "file=@../task2/data/metal_nut/test/bent/000.png"
 
@@ -71,5 +92,6 @@ Example JSON response:
       "inference_time_ms": 197
     }
 
-Demo Video
+8. Demo Video
+-------------
 Add your 2 to 3 minute screen recording link here showing /health, /predict, one correct prediction, and one borderline or mistake example.
