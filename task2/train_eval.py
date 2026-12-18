@@ -1,23 +1,23 @@
-import os
-import sys
-import csv
-import json
-import random
-import numpy as np
-from PIL import Image
-import matplotlib.pyplot as plt
+import os                                          # For file paths and environment variables
+import sys                                         # To add local pure-Python tf_keras folder to import path
+import csv                                         # Built-in CSV reader/writer (avoids extra dependencies)
+import json                                        # To save evaluation metrics and threshold for Task 3/4
+import random                                      # To fix Python's RNG seed for reproducibility
+import numpy as np                                 # For array stacking and threshold sweep math
+from PIL import Image                              # To load and resize images
+import matplotlib.pyplot as plt                    # To plot training curves, threshold trade-off, and confusion matrix
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-DEPS_DIR = os.path.join(SCRIPT_DIR, "_deps")
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))   # Folder where train_eval.py lives
+DEPS_DIR = os.path.join(SCRIPT_DIR, "_deps")              # Local folder containing pure-Python tf_keras
 if os.path.isdir(DEPS_DIR) and DEPS_DIR not in sys.path:
-    sys.path.insert(0, DEPS_DIR)
+    sys.path.insert(0, DEPS_DIR)                          # Prepend so tf_keras imports cleanly without optree._C
 
-os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
-os.environ["TF_USE_LEGACY_KERAS"] = "1"
-import tensorflow as tf
-import tf_keras as keras
-from tf_keras import layers
-from sklearn.metrics import (
+os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"                  # Hide noisy TensorFlow INFO/WARNING C++ logs
+os.environ["TF_USE_LEGACY_KERAS"] = "1"                   # Use tf_keras (Keras 2) compatible with this environment
+import tensorflow as tf                                   # TensorFlow runtime for data pipeline & training
+import tf_keras as keras                                  # Keras API for EfficientNetB0 and training loops
+from tf_keras import layers                               # Neural network & augmentation layers
+from sklearn.metrics import (                             # Standard classification & ranking metrics
     precision_score,
     recall_score,
     f1_score,
@@ -28,29 +28,31 @@ from sklearn.metrics import (
     ConfusionMatrixDisplay,
 )
 
-SPLITS_CSV = os.path.join(SCRIPT_DIR, "splits.csv")
-MODEL_KERAS_PATH = os.path.join(SCRIPT_DIR, "efficientnet_b0_metal_nut.h5")
-WEIGHTS_PATH = os.path.join(SCRIPT_DIR, "efficientnet_b0_metal_nut.weights.h5")
+SPLITS_CSV = os.path.join(SCRIPT_DIR, "splits.csv")                            # Leak-free split manifest from prepare_data.py
+MODEL_KERAS_PATH = os.path.join(SCRIPT_DIR, "efficientnet_b0_metal_nut.h5")    # Full trained model saved for Task 3
+WEIGHTS_PATH = os.path.join(SCRIPT_DIR, "efficientnet_b0_metal_nut.weights.h5")  # Checkpoint weights during training
 
-IMG_SIZE = 224
-BATCH_SIZE = 16
-SEED = 42
+IMG_SIZE = 224                                            # Standard EfficientNet-B0 input resolution
+BATCH_SIZE = 16                                           # Small batch size works well on ~200 training images
+SEED = 42                                                 # Fixed random seed for reproducible runs
 
 
 def set_seed(seed=SEED):
+    """Fix seeds across Python, NumPy, and TensorFlow for reproducible training."""
     random.seed(seed)
     np.random.seed(seed)
     tf.keras.utils.set_random_seed(seed)
 
 
 def load_split_rows(csv_path):
+    """Read splits.csv and verify that train, val, and test have zero overlapping image paths."""
     rows = {"train": [], "val": [], "test": []}
     with open(csv_path, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
-            row["label"] = int(row["label"])
+            row["label"] = int(row["label"])              # Convert "0"/"1" string to integer
             rows[row["split"]].append(row)
 
-    # Runtime leakage verification
+    # Safety check: guarantee zero data leakage between splits
     train_paths = {r["rel_path"] for r in rows["train"]}
     val_paths = {r["rel_path"] for r in rows["val"]}
     test_paths = {r["rel_path"] for r in rows["test"]}
@@ -61,21 +63,26 @@ def load_split_rows(csv_path):
 
 
 def load_images_and_labels(row_list):
+    """Load images as float32 arrays in [0, 255] because EfficientNetB0 rescales internally."""
     imgs = []
     labels = []
     for r in row_list:
         p = os.path.join(SCRIPT_DIR, r["rel_path"])
         with Image.open(p) as im:
             im = im.convert("RGB").resize((IMG_SIZE, IMG_SIZE), Image.BILINEAR)
-            imgs.append(np.asarray(im, dtype=np.float32))  # EfficientNetB0 expects 0..255
+            imgs.append(np.asarray(im, dtype=np.float32))  # Keep 0..255 range (no /255.0!) for EfficientNetB0
         labels.append(r["label"])
     return np.stack(imgs), np.array(labels, dtype=np.float32)
 
 
 def build_train_dataset(X_train, y_train):
-    # Sensible augmentation: rotation + flips (nut is top-down rotationally invariant),
-    # mild brightness/contrast only (avoid hue/saturation jitter because "color" is a defect),
-    # and no aggressive cropping (avoid cutting off edge dents/scratches).
+    """
+    Create a shuffled, augmented tf.data pipeline for training only.
+    Why these augmentations:
+      - Flips & 180-deg rotation: top-down metal nuts look valid at any angle.
+      - Mild brightness/contrast only: avoids hue/saturation jitter since 'color' is a defect class.
+      - No aggressive random cropping: avoids cutting off 'bent' edges near the border.
+    """
     augmentation = keras.Sequential([
         layers.RandomFlip("horizontal_and_vertical"),
         layers.RandomRotation(0.5, fill_mode="nearest"),
@@ -84,25 +91,26 @@ def build_train_dataset(X_train, y_train):
     ], name="train_augmentation")
 
     ds = tf.data.Dataset.from_tensor_slices((X_train, y_train))
-    ds = ds.shuffle(len(X_train), seed=SEED, reshuffle_each_iteration=True)
+    ds = ds.shuffle(len(X_train), seed=SEED, reshuffle_each_iteration=True)  # Shuffle order every epoch
     ds = ds.batch(BATCH_SIZE)
     ds = ds.map(lambda x, y: (augmentation(x, training=True), y), num_parallel_calls=tf.data.AUTOTUNE)
-    return ds.prefetch(tf.data.AUTOTUNE)
+    return ds.prefetch(tf.data.AUTOTUNE)                   # Overlap CPU preprocessing with model steps
 
 
 def build_model():
+    """Attach a binary classifier head on top of ImageNet-pretrained EfficientNet-B0."""
     base_model = keras.applications.EfficientNetB0(
-        weights="imagenet",
-        include_top=False,
+        weights="imagenet",                               # Start from rich visual features instead of random weights
+        include_top=False,                                # Drop 1000-class ImageNet head; keep convolutional backbone
         input_shape=(IMG_SIZE, IMG_SIZE, 3),
     )
-    base_model.trainable = False
+    base_model.trainable = False                          # Stage 1 keeps backbone frozen so random head doesn't wreck it
 
     inputs = keras.Input(shape=(IMG_SIZE, IMG_SIZE, 3), name="image")
-    x = base_model(inputs, training=False)
-    x = layers.GlobalAveragePooling2D()(x)
-    x = layers.Dropout(0.3)(x)
-    outputs = layers.Dense(1, activation="sigmoid", name="defect_prob")(x)
+    x = base_model(inputs, training=False)                # Run backbone in inference mode (keeps ImageNet BatchNorm stats)
+    x = layers.GlobalAveragePooling2D()(x)                # Average 7x7 feature map into a single 1280-dim vector
+    x = layers.Dropout(0.3)(x)                            # Regularization to reduce overfitting on 201 train images
+    outputs = layers.Dense(1, activation="sigmoid", name="defect_prob")(x)  # Output probability in [0, 1]
 
     model = keras.Model(inputs, outputs, name="efficientnet_b0_metal_nut")
     return model, base_model
@@ -110,9 +118,9 @@ def build_model():
 
 def select_threshold_on_val(val_probs, val_labels):
     """
-    Choose decision threshold on the validation set to prioritize high defect recall.
-    Maximizes F2-score (weighs recall 2x over precision) and picks a conservative
-    (lower) threshold when ties occur.
+    Tune the classification threshold on the validation set (never the test set!).
+    Maximizes F2-score, which weights Recall 2x more than Precision because a missed
+    defect (False Negative) is much costlier than a false alarm (False Positive).
     """
     thresholds = np.round(np.arange(0.10, 0.91, 0.01), 2)
     records = []
@@ -127,11 +135,13 @@ def select_threshold_on_val(val_probs, val_labels):
     best_f2 = max(r["f2"] for r in records)
     tied = [r for r in records if r["f2"] >= best_f2 - 1e-9]
     below_half = [r for r in tied if r["threshold"] < 0.50]
+    # Among tied top-F2 thresholds, pick a conservative one below 0.50 to favor defect recall
     chosen = below_half[-1]["threshold"] if below_half else tied[0]["threshold"]
     return float(chosen), records
 
 
 def compute_metrics(y_true, probs, threshold):
+    """Compute precision, recall, F1, F2, AUCs, and confusion matrix counts at a threshold."""
     preds = (probs >= threshold).astype(int)
     cm = confusion_matrix(y_true, preds, labels=[0, 1])
     tn, fp, fn, tp = cm.ravel()
@@ -149,7 +159,7 @@ def compute_metrics(y_true, probs, threshold):
 
 
 def save_plots(history_all, stage1_epochs, thr_records, chosen_thr, test_labels, test_probs):
-    # 1. Training history
+    """Save training curves and threshold/confusion-matrix evaluation plots."""
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4))
     epochs = range(1, len(history_all["loss"]) + 1)
 
@@ -171,7 +181,6 @@ def save_plots(history_all, stage1_epochs, thr_records, chosen_thr, test_labels,
     plt.savefig(os.path.join(SCRIPT_DIR, "training_history.png"), dpi=150)
     plt.close(fig)
 
-    # 2. Validation threshold sweep + Test confusion matrices
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.3))
     thrs = [r["threshold"] for r in thr_records]
     precs = [r["precision"] for r in thr_records]
@@ -202,14 +211,15 @@ def save_plots(history_all, stage1_epochs, thr_records, chosen_thr, test_labels,
 
 
 def main():
-    set_seed(SEED)
-    rows = load_split_rows(SPLITS_CSV)
+    set_seed(SEED)                                        # Ensure deterministic split loading and initialization
+    rows = load_split_rows(SPLITS_CSV)                    # Load train/val/test rows with zero leakage
     X_train, y_train = load_images_and_labels(rows["train"])
     X_val, y_val = load_images_and_labels(rows["val"])
     X_test, y_test = load_images_and_labels(rows["test"])
 
     n_good = int((y_train == 0).sum())
     n_def = int((y_train == 1).sum())
+    # Upweight defective samples (~2.59x) so class imbalance does not bias model toward "good"
     class_weight = {0: 1.0, 1: n_good / n_def}
     print(f"Train samples: {len(y_train)} (good={n_good}, defective={n_def}, pos_weight={n_good/n_def:.2f})")
     print(f"Val samples:   {len(y_val)} | Test samples: {len(y_test)}")
@@ -217,7 +227,7 @@ def main():
     train_ds = build_train_dataset(X_train, y_train)
     model, base_model = build_model()
 
-    # Stage 1: Train classification head with frozen EfficientNet-B0 backbone
+    # Stage 1: Train only the new classifier head while EfficientNet-B0 backbone stays frozen
     stage1_epochs = 8
     model.compile(
         optimizer=keras.optimizers.Adam(learning_rate=1e-3),
@@ -236,17 +246,17 @@ def main():
         verbose=2,
     )
 
-    # Stage 2: Unfreeze top 40 layers of EfficientNet-B0 (keep BatchNorm frozen)
+    # Stage 2: Unfreeze top 40 layers to adapt high-level features to metal_nut defects
     base_model.trainable = True
     for layer in base_model.layers[:-40]:
-        layer.trainable = False
+        layer.trainable = False                           # Keep early edge/texture layers frozen
     for layer in base_model.layers:
         if isinstance(layer, layers.BatchNormalization):
-            layer.trainable = False
+            layer.trainable = False                       # Keep BN frozen so small batch size doesn't destabilize stats
 
     stage2_epochs = 20
     model.compile(
-        optimizer=keras.optimizers.Adam(learning_rate=2e-4),
+        optimizer=keras.optimizers.Adam(learning_rate=2e-4),  # Smaller LR prevents overwriting ImageNet features
         loss="binary_crossentropy",
         metrics=[
             keras.metrics.AUC(curve="ROC", name="auc"),
@@ -255,21 +265,21 @@ def main():
     )
     checkpoint_cb = keras.callbacks.ModelCheckpoint(
         WEIGHTS_PATH,
-        monitor="val_loss",
+        monitor="val_loss",                               # Save model with best calibrated validation loss
         mode="min",
         save_best_only=True,
         save_weights_only=True,
         verbose=1,
     )
     lr_cb = keras.callbacks.ReduceLROnPlateau(
-        monitor="val_loss",
+        monitor="val_loss",                               # Halve LR when validation loss plateaus
         factor=0.5,
         patience=3,
         min_lr=1e-6,
         verbose=1,
     )
     early_stop_cb = keras.callbacks.EarlyStopping(
-        monitor="val_loss",
+        monitor="val_loss",                               # Stop early if no improvement for 7 epochs
         mode="min",
         patience=7,
         restore_best_weights=True,
@@ -285,26 +295,25 @@ def main():
         verbose=2,
     )
 
-    # Ensure best checkpoint is loaded and saved cleanly for Task 3
+    # Load best checkpoint weights and export full .h5 model for Task 3
     if os.path.exists(WEIGHTS_PATH):
         model.load_weights(WEIGHTS_PATH)
     model.save(MODEL_KERAS_PATH)
     model.save_weights(WEIGHTS_PATH)
 
-    # Combine training history
     history_all = {
         k: h1.history[k] + h2.history[k]
         for k in ["loss", "val_loss", "val_auc", "val_pr_auc"]
     }
 
-    # Threshold tuning on validation set
+    # Select decision threshold on validation set
     val_probs = model.predict(X_val, batch_size=32, verbose=0).ravel()
     val_labels_int = y_val.astype(int)
     chosen_thr, thr_records = select_threshold_on_val(val_probs, val_labels_int)
     val_metrics_default = compute_metrics(val_labels_int, val_probs, 0.50)
     val_metrics_chosen = compute_metrics(val_labels_int, val_probs, chosen_thr)
 
-    # Final evaluation on held-out test set
+    # Final unbiased evaluation on held-out test set
     test_probs = model.predict(X_test, batch_size=32, verbose=0).ravel()
     test_labels_int = y_test.astype(int)
     test_metrics_default = compute_metrics(test_labels_int, test_probs, 0.50)
@@ -339,9 +348,9 @@ def main():
         subtype_summary[st] = {"correct": correct, "total": len(items), "mean_prob": mean_p}
         print(f"  {st:8s}: {correct}/{len(items)} correct | mean P(defect)={mean_p:.3f}")
 
-    # Save plots & prediction CSV & metrics JSON
     save_plots(history_all, stage1_epochs, thr_records, chosen_thr, test_labels_int, test_probs)
 
+    # Save per-image test predictions for error inspection
     pred_csv = os.path.join(SCRIPT_DIR, "test_predictions.csv")
     with open(pred_csv, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
@@ -357,6 +366,7 @@ def main():
                 int(prob >= chosen_thr),
             ])
 
+    # Save metrics and chosen threshold so Task 3 and Task 4 read the exact same numbers
     summary = {
         "architecture": "EfficientNetB0",
         "img_size": IMG_SIZE,
