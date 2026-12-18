@@ -1,0 +1,17 @@
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Auto-downloaded datasets & bundled local deps
+task1/mnist.npz
+task2/data/
+task2/_deps/
+
+# Keep efficientnet_b0_metal_nut.h5 for Task 3; skip duplicate weights file
+task2/efficientnet_b0_metal_nut.weights.h5
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
