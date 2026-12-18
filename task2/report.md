@@ -8,12 +8,12 @@ In a factory, cameras take photos of metal parts coming off a machine. Our job i
 ## Step-by-Step Workflow
 
 ```mermaid
-flowchart LR
-    A["1. Download Data<br/>(335 metal_nut photos)"] --> B["2. Clean Split<br/>(60% train / 20% val / 20% test)"]
-    B --> C["3. Train AI (2 Stages)<br/>(Pretrained EfficientNetB0)"]
-    C --> D["4. Pick Cutoff on Val<br/>(Threshold = 0.49 via F2)"]
-    D --> E["5. Final Exam on Test<br/>(100% caught, 0 missed)"]
-    E --> F["6. Save Brain for Task 3<br/>(efficientnet_b0_metal_nut.h5)"]
+flowchart TD
+    A["Step 1: Download 335 Metal Nut Photos"] --> B["Step 2: Split Evenly into Train, Val, and Test"]
+    B --> C["Step 3: Train EfficientNetB0 in Two Stages"]
+    C --> D["Step 4: Pick Safety Cutoff 0.49 on Validation Set"]
+    D --> E["Step 5: Run Final Exam on Held-Out Test Set"]
+    E --> F["Step 6: Save Trained Model for Task 3"]
 ```
 
 ---
@@ -76,7 +76,7 @@ Every defect type on the test set was caught (`5/5` bent, `5/5` color, `4/4` fli
 The model outputs a score from `0.00` (definitely good) to `1.00` (definitely defective). We pick the cutoff rule (`score >= cutoff → defective`) using the **validation set** (`67` photos):
 - On a factory line, **missing a broken nut (`FN`) is far worse than a false alarm (`FP`)**—a bad nut can break a customer's machine, while a false alarm just means a worker glances at one good nut for 2 seconds.
 - On our validation quiz, raising the cutoff to `~0.73` gave `0` false alarms (`100%` precision) **but let `1` defective nut slip through** (`94.7%` recall).
-- By optimizing **$F_2$-score** (a metric that values catching defects `2×` more than avoiding false alarms), we chose **`0.49`**: it caught **`100%` (`19/19`) of validation defects** at the small cost of `2` false alarms (`TN=46, FP=2, FN=0, TP=19`).
+- By optimizing **F2-score** (a metric that values catching defects `2x` more than avoiding false alarms), we chose **`0.49`**: it caught **`100%` (`19/19`) of validation defects** at the small cost of `2` false alarms (`TN=46, FP=2, FN=0, TP=19`).
 
 ---
 

@@ -8,13 +8,13 @@ We built a tiny "brain" (a **neural network**) using **only basic math (`NumPy`)
 ## Step-by-Step Workflow
 
 ```mermaid
-flowchart LR
-    A["1. Load MNIST<br/>(10k train, 2k test)"] --> B["2. Prepare Data<br/>(28x28 -> 784 numbers, 0..1)"]
-    B --> C["3. Guess (Forward)<br/>(784 -> 128 -> 10 probs)"]
-    C --> D["4. Measure Error (Loss)<br/>(How wrong was the guess?)"]
-    D --> E["5. Find Blame (Backprop)<br/>(Verify math via gradient check)"]
-    E --> F["6. Adjust Weights (Update)<br/>(Repeat 25 epochs, batches of 64)"]
-    F --> G["7. Test & Plot<br/>(92.80% accuracy!)"]
+flowchart TD
+    A["Step 1: Load 10,000 Training and 2,000 Test Digit Images"] --> B["Step 2: Flatten Each Image into 784 Numbers"]
+    B --> C["Step 3: Guess the Digit - Forward Pass"]
+    C --> D["Step 4: Measure Prediction Error - Loss"]
+    D --> E["Step 5: Calculate Weight Updates - Backprop and Math Check"]
+    E --> F["Step 6: Adjust Weights Over 25 Training Passes"]
+    F --> G["Step 7: Test Accuracy Reaches 92.80 Percent"]
 ```
 
 ---
@@ -22,7 +22,7 @@ flowchart LR
 ## How It Works in Plain English
 
 1. **Turning pictures into numbers (`784` inputs):**
-   - Each image is a $28 \times 28$ grid of tiny squares (pixels), which gives $28 \times 28 = 784$ numbers.
+   - Each image is a `28x28` grid of tiny squares (pixels), which gives `28 x 28 = 784` numbers.
    - We divide every pixel by `255` so all numbers sit neatly between `0.0` (black) and `1.0` (white).
    - Each correct answer (say, digit `3`) is written as a 10-slot checklist with a `1` at position `3` and `0` everywhere else (called **one-hot encoding**).
 

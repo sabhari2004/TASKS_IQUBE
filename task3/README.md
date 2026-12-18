@@ -10,11 +10,12 @@ In Task 2, our AI model lived inside a training script. In Task 3, we turn that 
 ## Step-by-Step Workflow
 
 ```mermaid
-flowchart LR
-    A["1. Start FastAPI<br/>(Loads model ONCE at startup)"] --> B["2. Open Streamlit UI<br/>(User uploads nut photo)"]
-    B --> C["3. Send to POST /predict<br/>(Checks file is valid image)"]
-    C --> D["4. Resize & Run Model<br/>(Compare score vs 0.49 cutoff)"]
-    D --> E["5. Return JSON Verdict<br/>(prediction, confidence, ms)"]
+flowchart TD
+    A["Step 1: Start FastAPI Server and Load Model Once"] --> B["Step 2: Open Streamlit Webpage in Browser"]
+    B --> C["Step 3: User Uploads a Metal Nut Photo"]
+    C --> D["Step 4: API Checks File Is a Valid Image"]
+    D --> E["Step 5: Model Predicts Good or Defective"]
+    E --> F["Step 6: Return Verdict, Confidence, and Time"]
 ```
 
 ---

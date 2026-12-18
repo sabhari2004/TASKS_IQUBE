@@ -9,20 +9,20 @@ So in Task 4, we built a **second inspector** that **never sees a single defecti
 ## Step-by-Step Workflow
 
 ```mermaid
-flowchart LR
-    A["1. Take Good Photos Only<br/>(145 train + 48 val good)"] --> B["2. Frozen EfficientNetB0<br/>(Split each photo into 7x7 patches)"]
-    B --> C["3. Build Normal Memory Bank<br/>(7,105 normal patch patterns)"]
-    C --> D["4. Set Cutoff on Good Val<br/>(95th percentile = 0.6306)"]
-    D --> E["5. Score Same Test Set<br/>(Compare each patch to closest good)"]
-    E --> F["6. Result & Heatmaps<br/>(100% recall, 0.989 AUROC)"]
+flowchart TD
+    A["Step 1: Take Good Photos Only"] --> B["Step 2: Split Each Photo into 7x7 Patches with Frozen Model"]
+    B --> C["Step 3: Save All Normal Patches in a Lookup Bank"]
+    C --> D["Step 4: Set Alarm Line Using Good Validation Photos"]
+    D --> E["Step 5: Score Same Test Set from Task 2"]
+    E --> F["Step 6: Catch 100 Percent of Defects and Draw Heatmaps"]
 ```
 
 ---
 
 ## How It Works in Plain English (`anomaly_detection.py`)
-1. **Use the exact same test set as Task 2 (`67` photos):** That way, comparing Task 2 and Task 4 is 100% fair.
+1. **Use the exact same test set as Task 2 (`67` photos):** That way, comparing Task 2 and Task 4 is `100%` fair.
 2. **No fine-tuning, no defect labels:** We take only the `145` good training photos and pass them through a frozen `EfficientNetB0` (pretrained on everyday objects).
-3. **Break each photo into a $7 \times 7$ grid (`49` small patches):** Instead of shrinking a whole photo into one average number (which could miss a tiny scratch), we save all $145 \times 49 = 7,105$ normal patch patterns in a lookup bank (**k-Nearest Neighbors / kNN**).
+3. **Break each photo into a `7x7` grid (`49` small patches):** Instead of shrinking a whole photo into one average number (which could miss a tiny scratch), we save all `145 x 49 = 7,105` normal patch patterns in a lookup bank (**k-Nearest Neighbors / kNN**).
 4. **Score a new photo:** For each of the `49` patches in a test photo, we measure how far it is from its closest matching normal patch. The **biggest patch mismatch** becomes the photo's anomaly score—and plotting those `49` mismatch numbers gives a red-to-blue **heatmap** showing *where* the defect is!
 5. **Set the cutoff without touching defects:** Using `48` good validation photos, we set the cutoff at the `95th` percentile (`0.6306`), meaning roughly `95%` of normal parts stay safely below the alarm line.
 
