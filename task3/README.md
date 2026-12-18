@@ -1,45 +1,29 @@
-# Task 3: Metal Nut Prediction API & Demo Website (Beginner-Friendly Guide)
+# Task 3: Live Prediction API and Demo App
 
-## What Is This Task About? (Zero Prior Knowledge Needed)
-In Task 2, our AI model lived inside a training script. In Task 3, we turn that saved model into a **live software service**:
-1. **FastAPI (`api.py`):** A background web server that waits for image uploads, checks them, runs the Task 2 model, and replies with JSON (`prediction`, `confidence`, `inference_time_ms`).
-2. **Streamlit (`app.py`):** A simple webpage where anyone can drag-and-drop a photo, click **Inspect Part**, and see the result without writing code.
+## Goal
+Turn the trained Task 2 defect classifier into a live web service (`FastAPI`) with a simple browser demo (`Streamlit`) so anyone can upload a metal nut photo and receive a verdict, confidence score, and latency in milliseconds.
 
----
+## Pictorial Workflow
 
-## Step-by-Step Workflow
-
-```mermaid
-flowchart TD
-    A["Step 1: Start FastAPI Server and Load Model Once"] --> B["Step 2: Open Streamlit Webpage in Browser"]
-    B --> C["Step 3: User Uploads a Metal Nut Photo"]
-    C --> D["Step 4: API Checks File Is a Valid Image"]
-    D --> E["Step 5: Model Predicts Good or Defective"]
-    E --> F["Step 6: Return Verdict, Confidence, and Time"]
-```
-
----
+![Task 3 Workflow](workflow.png)
 
 ## Files
-- `api.py` — Web API with `GET /health` (checks server is ready) and `POST /predict` (accepts an image, rejects `.txt` or broken files with clear `415`/`400` errors, and returns JSON).
-- `app.py` — Simple Streamlit webpage that sends the uploaded photo to `api.py` and shows a green (`GOOD`) or red (`DEFECTIVE`) banner.
-- `requirements.txt` — Exact pinned library versions so anyone can install and run this in under 10 minutes.
+- `api.py`: FastAPI backend with `GET /health` and `POST /predict`. Loads the model once when the server starts and validates uploaded files (returning clear `415` or `400` HTTP errors for non-images or corrupted files).
+- `app.py`: Streamlit webpage where a user uploads a photo, clicks **Inspect Part**, and sees the prediction and JSON response.
+- `requirements.txt`: Pinned package versions for reproducible setup.
 
----
+## Quick Setup (Under 10 Minutes)
 
-## Quick Setup (< 10 Minutes)
-
-1. **Install dependencies** (inside a Python virtual environment):
+1. **Install dependencies** inside a Python virtual environment:
    ```bash
    pip install -r requirements.txt
    ```
-   *(Make sure `../task2/efficientnet_b0_metal_nut.h5` exists; run `python ../task2/train_eval.py` if needed.)*
+   Make sure `../task2/efficientnet_b0_metal_nut.h5` exists (run `python ../task2/train_eval.py` if needed).
 
 2. **Start the FastAPI backend** (Terminal 1, inside `task3/`):
    ```bash
    uvicorn api:app --host 127.0.0.1 --port 8000
    ```
-   *(Note: `api.py` loads the model once on startup and automatically finds `../task2/_deps` if present.)*
 
 3. **Start the Streamlit webpage** (Terminal 2, inside `task3/`):
    ```bash
@@ -47,21 +31,19 @@ flowchart TD
    ```
    Open the local URL printed in the terminal (usually `http://localhost:8501`).
 
----
+## Example API Requests (`curl`)
 
-## Testing the API with `curl`
-
-**1. Check if the service is healthy:**
+**1. Check service health:**
 ```bash
 curl http://127.0.0.1:8000/health
 ```
 
-**2. Send a metal nut image for inspection:**
+**2. Predict on an image:**
 ```bash
 curl -X POST "http://127.0.0.1:8000/predict" -F "file=@../task2/data/metal_nut/test/bent/000.png"
 ```
 
-Example JSON reply:
+Example JSON response:
 ```json
 {
   "prediction": "defective",
@@ -70,4 +52,4 @@ Example JSON reply:
 }
 ```
 
-**Demo Video:** _Add your 2–3 minute screen recording link here showing `/health`, `/predict`, one correct prediction, and one mistake/false-alarm example._
+**Demo Video:** Add your 2 to 3 minute screen recording link here showing `/health`, `/predict`, one correct prediction, and one borderline or mistake example.

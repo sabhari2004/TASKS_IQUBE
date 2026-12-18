@@ -1,55 +1,42 @@
-# Task 1 Report: Teaching a Computer to Read Handwritten Digits (From Scratch)
+# Task 1 Report: Handwritten Digit Recognizer from Scratch
 
-## What Is This Task About? (Zero Prior Knowledge Needed)
-We built a tiny "brain" (a **neural network**) using **only basic math (`NumPy`)**—no ready-made AI libraries like PyTorch or TensorFlow—to look at black-and-white photos of handwritten numbers (`0` through `9`) and guess which digit is in each picture.
+## Goal
+Teach a computer to recognize handwritten digits (0 through 9) using only basic math in `NumPy`, with no ready-made AI frameworks like PyTorch, TensorFlow, or scikit-learn.
 
----
+## Pictorial Workflow
 
-## Step-by-Step Workflow
+![Task 1 Workflow](workflow.png)
 
-```mermaid
-flowchart TD
-    A["Step 1: Load 10,000 Training and 2,000 Test Digit Images"] --> B["Step 2: Flatten Each Image into 784 Numbers"]
-    B --> C["Step 3: Guess the Digit - Forward Pass"]
-    C --> D["Step 4: Measure Prediction Error - Loss"]
-    D --> E["Step 5: Calculate Weight Updates - Backprop and Math Check"]
-    E --> F["Step 6: Adjust Weights Over 25 Training Passes"]
-    F --> G["Step 7: Test Accuracy Reaches 92.80 Percent"]
-```
+## How It Works (Step by Step)
 
----
+1. **Turn each picture into numbers:**
+   Each MNIST photo is a 28 by 28 grid of tiny squares (pixels), which flattens into 784 numbers. We divide every pixel by 255 so all numbers sit neatly between 0.0 (black) and 1.0 (white). Each true digit label (for example, 3) is stored as a 10-slot checklist with a 1 in slot 3 and 0 everywhere else (called one-hot encoding).
 
-## How It Works in Plain English
+2. **Build a simple two-layer network:**
+   - **Hidden Layer (128 neurons):** Looks at the 784 pixel values and learns 128 basic shapes such as curves, loops, and straight lines. It uses ReLU (`max(0, x)`), which keeps positive numbers and turns negative numbers into 0.
+   - **Output Layer (10 neurons):** Combines those 128 patterns into 10 final scores, one for each digit 0 through 9. Softmax turns those scores into probabilities that add up to 100 percent.
 
-1. **Turning pictures into numbers (`784` inputs):**
-   - Each image is a `28x28` grid of tiny squares (pixels), which gives `28 x 28 = 784` numbers.
-   - We divide every pixel by `255` so all numbers sit neatly between `0.0` (black) and `1.0` (white).
-   - Each correct answer (say, digit `3`) is written as a 10-slot checklist with a `1` at position `3` and `0` everywhere else (called **one-hot encoding**).
+3. **Learn from mistakes over 25 passes (epochs):**
+   In every pass, we shuffle the 10,000 training images and process 64 images at a time:
+   - **Forward pass:** Make a guess on the 64 images.
+   - **Loss (Cross-Entropy):** Measure how far the guesses are from the true digits.
+   - **Backpropagation:** Calculate how much each weight contributed to the error.
+   - **Weight update:** Nudge every weight slightly (`learning_rate = 0.1`) to reduce the error.
 
-2. **The 2-Layer Brain (`784 → 128 → 10`):**
-   - **Layer 1 (`128` hidden neurons):** Looks at the `784` pixels and learns `128` simple patterns (like curves, loops, or straight lines). It uses **ReLU** (`max(0, x)`), which simply turns negative numbers into `0`.
-   - **Layer 2 (`10` output neurons):** Combines those `128` patterns into `10` final scores—one for each digit `0–9`—and uses **Softmax** to turn them into percentages that add up to `100%`.
-
-3. **How the computer learns (Forward → Loss → Backprop → Update):**
-   - **Forward pass:** Make a guess on a small batch of `64` images.
-   - **Loss (Cross-Entropy):** Measure how wrong the guess was (a bigger number means a worse guess).
-   - **Backpropagation:** Work backward from the error to see which weights pushed the guess in the wrong direction.
-   - **Mini-batch update:** Nudge every weight slightly (`learning_rate = 0.1`) in the direction that lowers the error.
-   - **Epoch:** One full pass through all `10,000` training images. We repeat this for `25` epochs.
-
-4. **Double-checking our math (Gradient Check):**
-   - Before training, we nudge a few weights up and down by a tiny amount (`0.00001`) to measure the true slope directly and verify it matches our backpropagation formula.
-
----
+4. **Verify our backpropagation math:**
+   Before training, we nudge 5 active weights up and down by a tiny step (`0.00001`) to measure the true slope directly and check that it matches our backpropagation formulas.
 
 ## Results
-- **Math check passed:** Every parameter's backpropagation formula matched the tiny-nudge check within `< 3.31e-08` (virtually identical):
-  - `W1`: `3.31e-08` | `b1`: `7.58e-09` | `W2`: `4.11e-10` | `b2`: `3.13e-09`
-- **Training progress:** Error (**loss**) dropped smoothly from `0.6955` (Epoch 1) down to `0.0476` (Epoch 25).
-- **Final score:** On `2,000` unseen test images, accuracy crossed `90%` by Epoch 6 (`90.35%`) and finished at **`92.80%`** at Epoch 25 (peaking at `93.20%` at Epoch 24)—beating the `90%` goal.
-- **Visual proof:** See [training_curves.png](training_curves.png).
 
----
+- **Gradient check passed:** All four parameter sets matched the numerical check closely:
+  - `W1` max error: `3.31e-08`
+  - `b1` max error: `7.58e-09`
+  - `W2` max error: `4.11e-10`
+  - `b2` max error: `3.13e-09`
+- **Training progress:** Training loss dropped steadily from `0.6955` in Epoch 1 to `0.0476` in Epoch 25.
+- **Test accuracy:** On 2,000 unseen test images, accuracy crossed 90 percent by Epoch 6 (`90.35%`) and finished at **92.80 percent** at Epoch 25 (peaking at `93.20%` at Epoch 24), beating the 90 percent target.
 
-## One Mistake We Caught & Fixed
-When we first ran our math double-check on `W1` (the first layer's weights), it printed `0.00e+00` error—which looked *too* good. Why? Because handwritten digits sit in the middle of the image, so the outer border pixels (`row 0` and left-edge pixel `392`) are always pure black (`0.0`). Zero inputs give zero gradients, which meant we hadn't actually tested `W1` at all! We fixed `task1.py` to pick `5` weights that have **non-zero** gradients (`np.argwhere(grad != 0)[:5]`), proving `W1`'s math truly matches (`3.31e-08`).
+![Training Loss and Test Accuracy](training_curves.png)
+
+## One Thing That Did Not Work at First and How We Fixed It
+When we first ran the gradient check on `W1` (the first layer weights), it printed `0.00e+00` error, which looked suspiciously perfect. Because handwritten digits sit in the center of each image, the outer border pixels (top row 0 and left-edge pixel 392) are always pure black (`0.0`). Zero inputs produce zero gradients, meaning those weights were never truly tested. Changing the check to pick 5 weights with **non-zero** gradients (`np.argwhere(grad != 0)[:5]`) tested active connections and gave the true error of `3.31e-08`.

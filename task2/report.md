@@ -1,87 +1,68 @@
-# Task 2 Report: Spotting Defective Metal Nuts (Beginner-Friendly Guide)
+# Task 2 Report: Metal Nut Defect Classifier
 
-## What Is This Task About? (Zero Prior Knowledge Needed)
-In a factory, cameras take photos of metal parts coming off a machine. Our job is to build an AI inspector that looks at a photo of a **metal nut** and decides whether it is **good** (safe to ship) or **defective** (damaged and must be pulled aside).
+## Goal
+Build an AI inspector that looks at a factory photo of a metal nut and decides whether it is **good** (safe to ship) or **defective** (damaged and needs to be removed).
 
----
+## Pictorial Workflow
 
-## Step-by-Step Workflow
-
-```mermaid
-flowchart TD
-    A["Step 1: Download 335 Metal Nut Photos"] --> B["Step 2: Split Evenly into Train, Val, and Test"]
-    B --> C["Step 3: Train EfficientNetB0 in Two Stages"]
-    C --> D["Step 4: Pick Safety Cutoff 0.49 on Validation Set"]
-    D --> E["Step 5: Run Final Exam on Held-Out Test Set"]
-    E --> F["Step 6: Save Trained Model for Task 3"]
-```
-
----
+![Task 2 Workflow](workflow.png)
 
 ## 1. Exploring the Dataset (`prepare_data.py`)
-We picked the **`metal_nut`** category from the public **MVTec AD** dataset (`335` color photos, `700 × 700` pixels each).
-- **Good parts:** `242` photos (`72.2%`)
-- **Defective parts:** `93` photos (`27.8%`), split across **4 kinds of damage**:
-  - `bent` (`25`): a corner or wing of the nut is bent/dented.
-  - `color` (`22`): unwanted paint spot or discoloration on the metal.
-  - `flip` (`23`): the nut was placed upside-down.
-  - `scratch` (`23`): scrape marks on the metal surface.
+We downloaded the **metal_nut** category from the public MVTec AD dataset, containing 335 color photos at 700 by 700 resolution:
+- **Good parts:** 242 photos (72.2 percent)
+- **Defective parts:** 93 photos (27.8 percent), covering four types of damage:
+  - **bent (25):** A wing or corner of the nut is bent or dented.
+  - **color (22):** Unwanted paint spot or discoloration on the surface.
+  - **flip (23):** The nut was placed upside down.
+  - **scratch (23):** Visible scrape marks on the metal.
 
-See [data_exploration.png](data_exploration.png) for sample photos of each type and the exact counts.
+![Dataset Exploration](data_exploration.png)
 
----
-
-## 2. How We Split the Data Fairly (No Cheating / No Leakage)
+## 2. Leak-Free Split Strategy
 Think of splitting data like studying for an exam:
-- **Train set (`201` photos, 60%):** The practice questions the AI studies from.
-- **Validation set (`67` photos, 20%):** A mock quiz used to tune settings (like our cutoff score).
-- **Test set (`67` photos, 20%):** The locked final exam the AI never sees until the very end.
+- **Train set (201 photos, 60 percent):** Practice examples the model learns from.
+- **Validation set (67 photos, 20 percent):** A practice quiz used to tune our cutoff threshold.
+- **Test set (67 photos, 20 percent):** The locked final exam held untouched until the very end.
 
-**Why we couldn't use MVTec's original folders:** MVTec puts *only* `good` images in its `train/` folder (`220` good, `0` defective). A yes/no classifier cannot learn what a defect looks like if it has never seen one! So we combined all `335` photos first, then split them `60% / 20% / 20%` while keeping the same mix of `good`, `bent`, `color`, `flip`, and `scratch` in every group (saved in [splits.csv](splits.csv)). Code assertions guarantee no photo ever appears in two groups.
+**Why we did not use MVTec's original folders:** MVTec puts only good photos in its `train` folder (220 good, 0 defective). A supervised classifier cannot learn what a defect looks like without seeing defective examples. So we pooled all 335 photos together first, then split them 60 / 20 / 20 while keeping the exact same balance of `good`, `bent`, `color`, `flip`, and `scratch` in every group (saved in `splits.csv`). Runtime assertions verify that zero images appear in more than one split.
 
----
+## 3. Model and Training (`train_eval.py`)
+Because 201 training photos is small, training a network from scratch would cause it to memorize the training photos. Instead, we used **transfer learning** with ImageNet-pretrained `EfficientNetB0` (resized to 224 by 224):
+- **Safe training augmentations:** Random horizontal and vertical flips, random rotation (valid because a metal nut looks normal at any top-down angle), and mild brightness/contrast tweaks (`0.1`). We skipped hue/saturation changes because `color` is an actual defect class, and skipped random cropping so edge defects like `bent` are never cut off.
+- **Handling class imbalance:** Good photos outnumber defects 2.6 to 1, so defective images were given `2.59` times weight in the loss function.
+- **Two-stage fine-tuning:**
+  1. **Stage 1 (8 epochs):** Freeze the `EfficientNetB0` backbone and train only the new binary output head.
+  2. **Stage 2 (up to 20 epochs):** Unfreeze the top 40 layers (keeping BatchNormalization frozen) with a small learning rate (`2e-4`), saving the checkpoint with the lowest validation loss (`0.1031` at Epoch 19).
 
-## 3. How the AI Model Was Trained (`train_eval.py`)
-Instead of teaching a model from zero on only `201` training photos (which would make it memorize photos instead of learning general shapes), we used **transfer learning**:
-- **Starting brain (`EfficientNetB0`):** A model already trained on millions of everyday photos, so it already understands edges, textures, and shapes.
-- **Smart image edits during training (Augmentation):** We randomly flipped and rotated training photos (a nut rotated in a photo is still valid), and made tiny brightness/contrast tweaks. We avoided heavy color changes (because `color` is a real defect!) and avoided cropping (so we don't chop off a `bent` edge).
-- **Handling imbalance:** Since good photos outnumber defects `2.6 to 1`, we gave defective photos `2.59×` importance during training so the model doesn't ignore them.
-- **2-Stage Training:**
-  1. *Stage 1 (8 epochs):* Freeze the pretrained brain and train only the new yes/no output layer.
-  2. *Stage 2 (up to 20 epochs):* Unfreeze the top 40 layers with a tiny learning rate so it adapts gently to metal nuts, saving the version with the lowest validation error (`val_loss = 0.1031` at Epoch 19).
+![Training and Validation Curves](training_history.png)
 
----
+## 4. Test Results (67 Unseen Photos)
 
-## 4. Results on the Final Exam (Test Set = `67` Photos)
+Plain-English scorecard guide:
+- **TN (True Negative):** Good part, correctly called good.
+- **FP (False Positive / False Alarm):** Good part, wrongly flagged as defective.
+- **FN (False Negative / Missed Defect):** Defective part, wrongly called good (the riskiest mistake).
+- **TP (True Positive):** Defective part, correctly caught.
+- **Precision:** Out of all parts flagged defective, how many were truly defective.
+- **Recall:** Out of all truly defective parts, how many were caught.
 
-First, here is what the scorecard terms mean in plain English:
-- **Confusion Matrix:** A 4-box scorecard:
-  - **TN (True Negative):** Good nut, correctly called `good`.
-  - **FP (False Positive / False Alarm):** Good nut, wrongly flagged `defective`.
-  - **FN (False Negative / Missed Defect):** Defective nut, wrongly called `good` (**the most dangerous mistake!**).
-  - **TP (True Positive):** Defective nut, correctly caught as `defective`.
-- **Precision:** Out of everything the AI flagged as defective, how many were actually defective?
-- **Recall:** Out of all truly defective nuts, how many did the AI catch?
-
-| Cutoff Used | Precision | Recall | Accuracy | Scorecard (`TN / FP / FN / TP`) |
+| Threshold | Precision | Recall | Accuracy | Scorecard (TN / FP / FN / TP) |
 |---|---:|---:|---:|---|
-| Default (`0.50`) | `1.000` (100%) | `1.000` (100%) | `1.000` (100%) | `49 / 0 / 0 / 18` |
-| **Chosen (`0.49`)** | **`1.000` (100%)** | **`1.000` (100%)** | **`1.000` (100%)** | **`49 / 0 / 0 / 18`** |
+| Default (0.50) | 1.000 (100%) | 1.000 (100%) | 1.000 (100%) | 49 / 0 / 0 / 18 |
+| **Chosen (0.49)** | **1.000 (100%)** | **1.000 (100%)** | **1.000 (100%)** | **49 / 0 / 0 / 18** |
 
-Every defect type on the test set was caught (`5/5` bent, `5/5` color, `4/4` flip, `4/4` scratch, and `49/49` good). See [training_history.png](training_history.png) and [evaluation_plots.png](evaluation_plots.png).
+Every category on the test set scored 100 percent: `5/5` bent, `5/5` color, `4/4` flip, `4/4` scratch, and `49/49` good.
 
----
+![Validation Threshold Curve and Test Confusion Matrices](evaluation_plots.png)
 
-## 5. Why We Picked Cutoff `0.49` (The Safety Trade-Off)
-The model outputs a score from `0.00` (definitely good) to `1.00` (definitely defective). We pick the cutoff rule (`score >= cutoff → defective`) using the **validation set** (`67` photos):
-- On a factory line, **missing a broken nut (`FN`) is far worse than a false alarm (`FP`)**—a bad nut can break a customer's machine, while a false alarm just means a worker glances at one good nut for 2 seconds.
-- On our validation quiz, raising the cutoff to `~0.73` gave `0` false alarms (`100%` precision) **but let `1` defective nut slip through** (`94.7%` recall).
-- By optimizing **F2-score** (a metric that values catching defects `2x` more than avoiding false alarms), we chose **`0.49`**: it caught **`100%` (`19/19`) of validation defects** at the small cost of `2` false alarms (`TN=46, FP=2, FN=0, TP=19`).
+## 5. Why We Chose Threshold 0.49
+The model outputs a probability between 0.00 (good) and 1.00 (defective). We chose the cutoff using the **validation set** (48 good, 19 defective):
+- In factory inspection, **a missed defect (FN) is far costlier than a false alarm (FP)**. Shipping a faulty nut risks assembly failure, while a false alarm only triggers a quick human re-check.
+- On the validation set, raising the cutoff to `0.73` achieved 100 percent precision (0 false alarms) **but missed 1 defective nut** (94.7 percent recall).
+- By optimizing **F2-score** (which weights recall twice as heavily as precision), we chose **0.49**: it achieved **100 percent validation recall** (`19/19` defects caught) with only 2 false alarms (`TN=46, FP=2, FN=0, TP=19`).
 
----
-
-## 6. Known Weaknesses (Honest Limitations)
-1. **Small dataset (`335` total; `18` test defects):** Getting `100%` on `67` test images is great, but with small numbers, even 2 harder images could lower the score (just as `2` good nuts triggered false alarms on validation).
-2. **Only knows the 4 defect types it saw:** Because it trained on `bent`, `color`, `flip`, and `scratch`, a completely new kind of defect (like rust or a crack) could fool it—which is why **Task 4** builds a second detector using only good images.
-3. **Shrinking images (`700×700 → 224×224`):** Shrinking photos to fit `EfficientNetB0` blurs fine details, making tiny hairline scratches harder to see.
-4. **Saved for Task 3:** Trained model saved in [efficientnet_b0_metal_nut.h5](efficientnet_b0_metal_nut.h5) and cutoff/metrics in [metrics.json](metrics.json).
+## 6. Known Weaknesses
+1. **Small dataset size (335 total, 18 defects in test):** Scoring 100 percent on 67 test images has wide statistical uncertainty, and 2 good parts on validation still triggered false alarms.
+2. **Closed-set defect assumption:** Supervised training only teaches the four known defect types (`bent`, `color`, `flip`, `scratch`). Brand-new defect types (such as rust or cracks) could be missed, which is why Task 4 builds a good-only anomaly detector.
+3. **Resizing from 700x700 to 224x224:** Downsampling discards fine surface detail, making tiny hairline scratches harder to spot.
+4. **Saved artifacts for Task 3:** Full model saved to `efficientnet_b0_metal_nut.h5`, weights to `efficientnet_b0_metal_nut.weights.h5`, and threshold/metrics to `metrics.json`.
